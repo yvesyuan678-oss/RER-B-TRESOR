@@ -1,0 +1,352 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8" />
+  <title>RER B - Fontenay-aux-Roses (Temps réel · 10 trains)</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      background-color: #001a33; /* fond bleu RER */
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      color: #fff;
+    }
+
+    .screen {
+      max-width: 900px;
+      margin: 0 auto;
+      padding: 16px;
+    }
+
+    .header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 16px;
+      border-bottom: 2px solid #ffffff55;
+      padding-bottom: 8px;
+    }
+
+    .line-badge {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .rer-circle {
+      width: 32px;
+      height: 32px;
+      border-radius: 50%;
+      border: 3px solid #fff;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-weight: 700;
+      font-size: 16px;
+    }
+
+    .line-letter {
+      background: #00a1de; /* bleu RER B */
+      border-radius: 999px;
+      padding: 4px 10px;
+      font-weight: 700;
+      font-size: 16px;
+    }
+
+    .station-name {
+      font-size: 20px;
+      font-weight: 700;
+    }
+
+    .clock {
+      font-variant-numeric: tabular-nums;
+      font-size: 18px;
+      text-align: right;
+    }
+
+    .direction {
+      margin-top: 8px;
+      font-size: 14px;
+      opacity: 0.9;
+    }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      margin-top: 12px;
+      font-size: 16px;
+    }
+
+    th, td {
+      padding: 8px 6px;
+      text-align: left;
+      white-space: nowrap;
+    }
+
+    th {
+      font-weight: 600;
+      border-bottom: 2px solid #ffffff55;
+      font-size: 14px;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+    }
+
+    td.time, td.in {
+      font-variant-numeric: tabular-nums;
+    }
+
+    tr:nth-child(even) td {
+      background-color: #ffffff0c;
+    }
+
+    .platform {
+      text-align: center;
+      min-width: 40px;
+    }
+
+    .dest {
+      font-weight: 600;
+    }
+
+    .info {
+      font-size: 14px;
+      opacity: 0.9;
+    }
+
+    .badge {
+      display: inline-block;
+      padding: 2px 6px;
+      border-radius: 999px;
+      font-size: 11px;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      margin-left: 6px;
+    }
+
+    .badge-paris {
+      border: 1px solid #fff;
+    }
+
+    .badge-sud {
+      border: 1px solid #ffd447;
+      color: #ffd447;
+    }
+
+    .alert {
+      margin-top: 14px;
+      padding: 6px 10px;
+      background: #ffd447;
+      color: #000;
+      font-size: 13px;
+      border-radius: 4px;
+    }
+
+    .alert strong {
+      margin-right: 4px;
+    }
+
+    .last-update {
+      margin-top: 6px;
+      font-size: 12px;
+      opacity: 0.8;
+    }
+
+    @media (max-width: 600px) {
+      th:nth-child(3), td:nth-child(3) { display: none; } /* cache VOIE */
+      th:nth-child(4), td:nth-child(4) { display: none; } /* cache INFO */
+    }
+  </style>
+</head>
+<body>
+  <div class="screen">
+    <div class="header">
+      <div>
+        <div class="line-badge">
+          <div class="rer-circle">R</div>
+          <div class="line-letter">B</div>
+        </div>
+        <div class="station-name">FONTENAY-AUX-ROSES</div>
+        <div class="direction">Prochains départs · RER B · Temps réel (10 trains)</div>
+      </div>
+      <div class="clock" id="clock"></div>
+    </div>
+
+    <table>
+      <thead>
+        <tr>
+          <th>Heure</th>
+          <th>Destination</th>
+          <th>Voie</th>
+          <th>Info</th>
+          <th>Dans</th>
+        </tr>
+      </thead>
+      <tbody id="departures-body">
+        <tr><td colspan="5">Chargement des données temps réel…</td></tr>
+      </tbody>
+    </table>
+
+    <div class="alert">
+      <strong>Info :</strong>
+      Données horaires en temps réel via l’API publique de Pierre Grimaud (RATP temps réel). Pour que ça marche，必须用 HTTPS 网站在 Safari 打开，不要只用“文件预览”。
+    </div>
+    <div class="last-update" id="last-update"></div>
+  </div>
+
+  <script>
+    // API RATP non officielle (basée sur l’officielle)
+    const API_BASE = "https://api-ratp.pierre-grimaud.fr/v4";
+    // Slug de la gare Fontenay-aux-Roses dans l’API
+    const STATION_SLUG = "fontenay-aux-roses"; // 已经按官方格式写好
+
+    function pad2(n) { return n.toString().padStart(2, "0"); }
+
+    function updateClock() {
+      const now = new Date();
+      const h = pad2(now.getHours());
+      const m = pad2(now.getMinutes());
+      const s = pad2(now.getSeconds());
+      const clock = document.getElementById("clock");
+      if (clock) clock.textContent = h + ":" + m + ":" + s;
+    }
+
+    function parseMinutes(message) {
+      if (!message) return null;
+      const lower = message.toLowerCase();
+      if (lower.includes("quai")) return 0;
+      if (lower.includes("approche")) return 1;
+      const match = message.match(/(\d+)\s*mn/);
+      if (match) return parseInt(match[1], 10);
+      return null;
+    }
+
+    function inferDirectionLabel(destination) {
+      if (!destination) return { badgeClass: "badge-paris", text: "Direction inconnue" };
+      const upper = destination.toUpperCase();
+      if (upper.includes("ROBINSON")) {
+        return { badgeClass: "badge-sud", text: "Direction Robinson" };
+      }
+      if (upper.includes("MITRY") || upper.includes("AEROPORT") || upper.includes("AÉROPORT") || upper.includes("CDG")) {
+        return { badgeClass: "badge-paris", text: "Direction Nord" };
+      }
+      if (upper.includes("PARIS") || upper.includes("GARE DU NORD") || upper.includes("CHÂTELET") || upper.includes("CHATELET")) {
+        return { badgeClass: "badge-paris", text: "Direction Paris" };
+      }
+      return { badgeClass: "badge-paris", text: "Direction Nord" };
+    }
+
+    async function fetchSchedulesForWay(way) {
+      const url = `${API_BASE}/schedules/rers/b/${encodeURIComponent(STATION_SLUG)}/${way}`;
+      const resp = await fetch(url);
+      if (!resp.ok) {
+        throw new Error("HTTP " + resp.status);
+      }
+      const data = await resp.json();
+      const schedules = (data && data.result && data.result.schedules) ? data.result.schedules : [];
+      return schedules.map(s => ({
+        destination: s.destination,
+        message: s.message,
+        way: way,
+        minutes: parseMinutes(s.message)
+      }));
+    }
+
+    async function fetchRealtimeSchedules() {
+      const tbody = document.getElementById("departures-body");
+      if (!tbody) return;
+
+      try {
+        tbody.innerHTML = '<tr><td colspan="5">Chargement des données temps réel…</td></tr>';
+
+        // 两个方向：A / R
+        const [dirA, dirR] = await Promise.all([
+          fetchSchedulesForWay("A"),
+          fetchSchedulesForWay("R")
+        ]);
+
+        let results = [...dirA, ...dirR];
+
+        if (!results.length) {
+          tbody.innerHTML = '<tr><td colspan="5">Aucun horaire temps réel disponible pour le moment.</td></tr>';
+          return;
+        }
+
+        // 按分钟排序
+        results.sort((a, b) => {
+          if (a.minutes == null && b.minutes == null) return 0;
+          if (a.minutes == null) return 1;
+          if (b.minutes == null) return -1;
+          return a.minutes - b.minutes;
+        });
+
+        const now = new Date();
+        tbody.innerHTML = "";
+
+        // 只取前 10 班
+        results.slice(0, 10).forEach(train => {
+          const tr = document.createElement("tr");
+
+          // approximate absolute time
+          let heureText = "";
+          if (train.minutes != null) {
+            const d = new Date(now.getTime() + train.minutes * 60000);
+            heureText = pad2(d.getHours()) + ":" + pad2(d.getMinutes());
+          }
+
+          const tdTime = document.createElement("td");
+          tdTime.className = "time";
+          tdTime.textContent = heureText;
+
+          const tdDest = document.createElement("td");
+          tdDest.className = "dest";
+          tdDest.textContent = train.destination || "—";
+
+          const dirInfo = inferDirectionLabel(train.destination || "");
+          const badge = document.createElement("span");
+          badge.className = "badge " + dirInfo.badgeClass;
+          badge.textContent = dirInfo.text;
+          tdDest.appendChild(badge);
+
+          const tdPlatform = document.createElement("td");
+          tdPlatform.className = "platform";
+          tdPlatform.textContent = "—"; // voie not provided by this API
+
+          const tdInfo = document.createElement("td");
+          tdInfo.className = "info";
+          tdInfo.textContent = "Temps réel RATP (API Pierre Grimaud)";
+
+          const tdIn = document.createElement("td");
+          tdIn.className = "in";
+          tdIn.textContent = train.message || "";
+
+          tr.appendChild(tdTime);
+          tr.appendChild(tdDest);
+          tr.appendChild(tdPlatform);
+          tr.appendChild(tdInfo);
+          tr.appendChild(tdIn);
+
+          tbody.appendChild(tr);
+        });
+
+        const last = document.getElementById("last-update");
+        if (last) {
+          last.textContent = "Dernière mise à jour : " +
+            pad2(now.getHours()) + ":" + pad2(now.getMinutes()) + ":" + pad2(now.getSeconds());
+        }
+
+      } catch (e) {
+        console.error("Erreur temps réel :", e);
+        tbody.innerHTML =
+          '<tr><td colspan="5">Erreur en chargeant les données temps réel (可能是本地 file:// 或 iOS 预览 限制了网络请求)。</td></tr>';
+      }
+    }
+
+    // Initialisation
+    updateClock();
+    setInterval(updateClock, 1000);
+    fetchRealtimeSchedules();
+    // 刷新实时数据：每 30 秒
+    setInterval(fetchRealtimeSchedules, 30000);
+  </script>
+</body>
+</html>
